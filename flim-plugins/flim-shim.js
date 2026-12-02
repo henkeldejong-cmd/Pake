@@ -74,10 +74,17 @@ function GM_addStyle(css) {
   else window.addEventListener("DOMContentLoaded", inject, { once: true });
 }
 
-// Hide the floating "Daily limit" widget immediately
+// Hide the floating "Daily limit" and "Create with AI" dock widgets immediately
 GM_addStyle(`
   aside[data-testid="daily-limit"],
-  [data-testid="daily-limit"] {
+  [data-testid="daily-limit"],
+  [data-testid="ai-dock-shell"],
+  [data-testid="trigger-open-dock-ai"] {
+    display: none !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+  }
+  div:has(> [data-testid="ai-dock-shell"]) {
     display: none !important;
     visibility: hidden !important;
     pointer-events: none !important;
