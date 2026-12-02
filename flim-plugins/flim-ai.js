@@ -1,20 +1,67 @@
-// ==UserScript==
-// @name         Flim.ai - Master Suite (Hermit Mobile & Desktop)
-// @namespace    https://flim.ai/
-// @version      8.4
-// @description  Draggable Toolbar, Rich Prompt Extractor, Batch Downloader (ZIP, JPG/PNG Toggle), Movie Custom Search Links, All Filters Consolidated, HD Viewer Mode, Mobile Long-Press Context Menu & Direct Media Page Navigation, 0% CPU & Mobile Fix.
-// @match        *://app.flim.ai/*
-// @match        *://m.flim.ai/*
-// @match        *://*.flim.ai/*
-// @run-at       document-start
-// @grant        none
-// ==/UserScript==
-
-(function () {
+(() => {
     'use strict';
 
+    if (window !== window.top) return;
+
     // =========================================================================
-    // 0. ES2023 POLYFILLS & DOM HELPERS
+    // 0. WEBTOAPP STORAGE & RUNTIME BRIDGE (hcj / GM / localStorage)
+    // =========================================================================
+    const Store = {
+        get(key, def) {
+            try {
+                if (typeof hcj !== 'undefined' && hcj.config && typeof hcj.config.get === 'function') {
+                    const v = hcj.config.get(key, undefined);
+                    if (v !== undefined && v !== null && v !== '') {
+                        try { return JSON.parse(v); } catch (_) { return v; }
+                    }
+                }
+            } catch (_) {}
+            try {
+                if (typeof GM_getValue === 'function') {
+                    const v = GM_getValue(key, undefined);
+                    if (v !== undefined && v !== null) {
+                        try { return JSON.parse(v); } catch (_) { return v; }
+                    }
+                }
+            } catch (_) {}
+            try {
+                const v = localStorage.getItem(key);
+                if (v !== null) {
+                    try { return JSON.parse(v); } catch (_) { return v; }
+                }
+            } catch (_) {}
+            return def;
+        },
+        set(key, val) {
+            const str = typeof val === 'string' ? val : JSON.stringify(val);
+            try {
+                if (typeof hcj !== 'undefined' && hcj.config && typeof hcj.config.set === 'function') {
+                    hcj.config.set(key, str);
+                }
+            } catch (_) {}
+            try {
+                if (typeof GM_setValue === 'function') {
+                    GM_setValue(key, str);
+                }
+            } catch (_) {}
+            try {
+                localStorage.setItem(key, str);
+            } catch (_) {}
+        }
+    };
+
+    // Resilient network fetcher with WebToApp hcj.fetch fallback
+    async function nativeFetch(url, options = {}) {
+        try {
+            if (typeof hcj !== 'undefined' && typeof hcj.fetch === 'function') {
+                return await hcj.fetch(url, options);
+            }
+        } catch (_) {}
+        return await fetch(url, options);
+    }
+
+    // =========================================================================
+    // 1. ES2023 POLYFILLS & DOM HELPERS
     // =========================================================================
     function injectPolyfills(target) {
         const proto = target.Array?.prototype;
@@ -62,7 +109,7 @@
         polyScript.textContent = `(${injectPolyfills.toString()})(window);`;
         (document.head || document.documentElement).appendChild(polyScript);
         polyScript.remove();
-    } catch (e) {}
+    } catch (_) {}
 
     function addStyle(cssText) {
         const style = document.createElement('style');
@@ -76,7 +123,7 @@
             try {
                 await navigator.clipboard.writeText(text);
                 return true;
-            } catch (e) {}
+            } catch (_) {}
         }
         const ta = document.createElement('textarea');
         ta.value = text;
@@ -88,7 +135,7 @@
         let success = false;
         try {
             success = document.execCommand('copy');
-        } catch (e) {}
+        } catch (_) {}
         ta.remove();
         return success;
     }
@@ -108,10 +155,10 @@
     }
 
     // =========================================================================
-    // 1. MASTER STYLESHEET
+    // 2. MASTER STYLESHEET (OPTIMIZED FOR WEBVIEW & MOBILE)
     // =========================================================================
     addStyle(`
-        /* --- A. Anti-Compositor, 0% CPU & Mobile Fix --- */
+        /* --- Anti-Compositor, 0% CPU & Mobile Jitter Remover --- */
         html, body, #root {
             background-color: #121214 !important;
             background-image: none !important;
@@ -150,31 +197,7 @@
             opacity: 0 !important;
         }
 
-        /* Suppress native mobile callouts on cards so long-press menu can fire cleanly */
-        div[class*="shot"], div[class*="card"], div[data-testid="shot-card"], a[href*="/shot/"] img {
-            -webkit-touch-callout: none !important;
-            -webkit-user-select: none !important;
-            user-select: none !important;
-        }
-
-        /* Responsive 2-column grid override for mobile screens & Hermit */
-        @media (max-width: 640px), (max-device-width: 640px) {
-            div[data-testid="masonry-images-container"],
-            div[data-cy="masonry-images-container"] {
-                grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-                column-count: 2 !important;
-                gap: 6px !important;
-            }
-
-            .flim-compact-badge {
-                font-size: 8.5px !important;
-                padding: 1px 4px !important;
-                max-width: 92% !important;
-                bottom: 3px !important;
-            }
-        }
-
-        /* --- B. Draggable Toolbar Dock --- */
+        /* --- Floating Draggable Toolbar Dock --- */
         #flim-suite-toolbar {
             position: fixed !important;
             z-index: 999999 !important;
@@ -208,7 +231,7 @@
             cursor: grab;
             padding: 0 6px;
             color: #71717a;
-            font-size: 14px;
+            font-size: 15px;
             touch-action: none;
         }
         #flim-toolbar-drag-handle:active {
@@ -257,7 +280,7 @@
             box-shadow: 0 0 6px rgba(255, 69, 0, 0.8);
         }
 
-        /* --- C. Vertical Filters Dropdown --- */
+        /* --- Filter Dropdown Container --- */
         div[data-testid="filter-bar"],
         div[data-cy="filter-bar"] {
             position: fixed !important;
@@ -279,7 +302,7 @@
         div[data-cy="filter-bar"] > div {
             width: 100% !important;
             height: auto !important;
-            max-height: 72vh !important;
+            max-height: 70vh !important;
             background-color: #121214 !important;
             border: 1px solid #27272a !important;
             border-radius: 8px !important;
@@ -310,7 +333,7 @@
             font-weight: 500 !important;
         }
 
-        /* --- D. Thumbnail Badges --- */
+        /* --- Thumbnail Badges --- */
         body.flim-badges-hidden .flim-compact-badge {
             display: none !important;
         }
@@ -343,6 +366,15 @@
             -webkit-tap-highlight-color: transparent !important;
         }
         .flim-badge-icon { margin-right: 3px; font-size: 8px; flex-shrink: 0; }
+
+        @media (max-width: 640px) {
+            .flim-compact-badge {
+                font-size: 8.5px !important;
+                padding: 1px 5px !important;
+                bottom: 2px !important;
+            }
+            .flim-badge-icon { display: none !important; }
+        }
 
         /* MultiDL Card Selection Highlight */
         .flim-multidl-selected {
@@ -389,7 +421,7 @@
             white-space: nowrap;
         }
 
-        /* --- E. Helper Pills & Modals --- */
+        /* --- Helper Pills & Modals --- */
         #flim-suite-helper-pill {
             position: fixed;
             top: 56px;
@@ -461,7 +493,7 @@
             color: #000;
         }
 
-        /* --- F. Large Image Viewer Overlay --- */
+        /* --- Full Viewer Overlay --- */
         #flim-large-viewer {
             position: fixed;
             top: 0;
@@ -522,98 +554,7 @@
         #flim-viewer-close { right: 16px; font-size: 24px; line-height: 1; }
         #flim-viewer-newtab { right: 68px; }
 
-        /* --- G. Mobile Desktop-Style Context Menu --- */
-        #flim-mobile-context-menu {
-            position: fixed;
-            z-index: 10000000;
-            background: #18181b;
-            border: 1px solid #27272a;
-            border-radius: 8px;
-            box-shadow: 0 16px 36px rgba(0, 0, 0, 0.95);
-            padding: 4px;
-            display: flex;
-            flex-direction: column;
-            width: 180px;
-            color: #f4f4f5;
-            font-size: 13px;
-            user-select: none;
-            backdrop-filter: blur(8px);
-            -webkit-backdrop-filter: blur(8px);
-        }
-
-        .flim-ctx-item {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            padding: 8px 10px;
-            border-radius: 5px;
-            cursor: pointer;
-            text-decoration: none;
-            color: #d1d5db;
-        }
-
-        .flim-ctx-item:active, .flim-ctx-item:hover {
-            background-color: #27272a;
-            color: #ffffff;
-        }
-
-        .flim-ctx-item svg {
-            width: 15px;
-            height: 15px;
-            stroke-width: 2;
-            flex-shrink: 0;
-            opacity: 0.85;
-        }
-
-        /* --- H. Movie Page Custom Search Links --- */
-        section.flim-movie-card-adjusted,
-        section:has(#flim-movie-search-container) {
-            grid-template-rows: auto 1fr repeat(2, 40px) !important;
-            min-height: 285px !important;
-            overflow: visible !important;
-        }
-        #flim-movie-search-container {
-            width: 100% !important;
-            padding: 6px 12px !important;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
-            background: rgba(0, 0, 0, 0.35) !important;
-            border-top-left-radius: inherit !important;
-            border-top-right-radius: inherit !important;
-            overflow: hidden !important;
-            z-index: 10 !important;
-            box-sizing: border-box !important;
-        }
-        .flim-movie-search-wrapper {
-            display: flex !important;
-            flex-wrap: nowrap !important;
-            overflow-x: auto !important;
-            gap: 6px !important;
-            padding-bottom: 2px !important;
-            scrollbar-width: thin;
-            -webkit-overflow-scrolling: touch;
-        }
-        .flim-movie-search-link {
-            flex-shrink: 0 !important;
-            display: inline-flex !important;
-            align-items: center !important;
-            justify-content: center !important;
-            padding: 3px 9px !important;
-            border-radius: 4px !important;
-            font-size: 11px !important;
-            font-weight: 500 !important;
-            text-decoration: none !important;
-            color: #d1d5db !important;
-            background-color: rgba(255, 255, 255, 0.08) !important;
-            border: 1px solid rgba(255, 255, 255, 0.15) !important;
-            white-space: nowrap !important;
-        }
-        .flim-movie-search-link:hover {
-            background-color: rgba(255, 69, 0, 0.25) !important;
-            border-color: rgba(255, 69, 0, 0.5) !important;
-            color: #ffffff !important;
-        }
-
-        /* --- I. Toast Feedback --- */
+        /* --- Toast Notification --- */
         #flim-suite-toast {
             position: fixed;
             bottom: 60px;
@@ -639,7 +580,7 @@
     `);
 
     // =========================================================================
-    // 2. RAM & CPU SAVER: INTERCEPT VIDEO EVENTS
+    // 3. RAM & CPU SAVER: VIDEO KILLER
     // =========================================================================
     window.addEventListener('play', (e) => {
         if (e.target && e.target.tagName === 'VIDEO') {
@@ -650,8 +591,7 @@
 
     const blockEvents = [
         'mouseover', 'mouseout', 'mouseenter', 'mouseleave',
-        'pointerover', 'pointerout', 'pointerenter', 'pointerleave',
-        'mousemove', 'pointermove'
+        'pointerover', 'pointerout', 'pointerenter', 'pointerleave'
     ];
     blockEvents.forEach(eventType => {
         window.addEventListener(eventType, (e) => {
@@ -663,7 +603,7 @@
     });
 
     // =========================================================================
-    // 3. COMPLETE METADATA & PROMPT HARVESTER (WITH MEDIA ID ENRICHMENT)
+    // 4. METADATA & PROMPT HARVESTER
     // =========================================================================
     const metaCache = new Map();
     const titleCache = new Map();
@@ -730,11 +670,11 @@
                 let mediaId = c.media_id || c.mediaId || c.movie_id || c.movieId || (c.media && (c.media.id || c.media.uuid)) || (c.type === 'movie' ? c.id : '');
                 let shotId = c.shot_id || c.shotId || (c.media_id ? c.id : '');
 
-                const meta = {
-                    title: title.trim(),
-                    year: cleanYear,
-                    director: cleanDir,
-                    symbol,
+                const meta = { 
+                    title: title.trim(), 
+                    year: cleanYear, 
+                    director: cleanDir, 
+                    symbol, 
                     prompt,
                     mediaId: mediaId ? String(mediaId) : '',
                     mediaType,
@@ -775,14 +715,14 @@
         try {
             const clone = response.clone();
             clone.json().then(data => harvestData(data)).catch(() => {});
-        } catch (e) {}
+        } catch (_) {}
         return response;
     };
 
     const origSend = XMLHttpRequest.prototype.send;
     XMLHttpRequest.prototype.send = function (...args) {
         this.addEventListener('load', function () {
-            try { harvestData(JSON.parse(this.responseText)); } catch (e) {}
+            try { harvestData(JSON.parse(this.responseText)); } catch (_) {}
         });
         return origSend.apply(this, args);
     };
@@ -869,7 +809,7 @@
             if (parts.length > 1) prompt = parts.slice(1).join(' - ').trim();
         }
         text = text.replace(/\s*\(\d{4}\)/, '').trim();
-        return text ? { title: text, year, director: '', symbol, prompt, mediaId: '', mediaType: 'movie', shotId: '' } : null;
+        return text ? { title: text, year, director: '', symbol, prompt } : null;
     }
 
     async function enrichMissingData(meta, onFound) {
@@ -881,7 +821,7 @@
 
         try {
             const query = encodeURIComponent(`${meta.title} film`);
-            const res = await fetch(`https://en.wikipedia.org/w/api.php?action=opensearch&search=${query}&limit=1&namespace=0&format=json&origin=*`);
+            const res = await nativeFetch(`https://en.wikipedia.org/w/api.php?action=opensearch&search=${query}&limit=1&namespace=0&format=json&origin=*`);
             if (!res.ok) return;
             const data = await res.json();
             const extract = data?.[2]?.[0] || '';
@@ -903,7 +843,7 @@
                 titleCache.set(norm, { ...meta });
                 if (typeof onFound === 'function') onFound(meta);
             }
-        } catch (e) {}
+        } catch (_) {}
     }
 
     function resolveMetadata(img, container) {
@@ -920,9 +860,6 @@
                 meta.director = meta.director || cached.director || '';
                 meta.symbol = cached.symbol || meta.symbol;
                 meta.prompt = meta.prompt || cached.prompt || '';
-                meta.mediaId = meta.mediaId || cached.mediaId || '';
-                meta.mediaType = meta.mediaType || cached.mediaType || 'movie';
-                meta.shotId = meta.shotId || cached.shotId || '';
             } else {
                 titleCache.set(norm, { ...meta });
             }
@@ -931,7 +868,7 @@
     }
 
     // =========================================================================
-    // 4. LARGE IMAGE VIEWER & URL BUILDER
+    // 5. LARGE IMAGE VIEWER & URL BUILDER
     // =========================================================================
     function constructLargeImageUrl(thumbnailUrl) {
         if (!thumbnailUrl) return null;
@@ -1000,7 +937,6 @@
         closeBtn.id = 'flim-viewer-close';
         closeBtn.className = 'flim-viewer-btn';
         closeBtn.textContent = '×';
-        closeBtn.title = 'Close (Esc)';
         closeBtn.onclick = (e) => { e.stopPropagation(); closeViewer(); };
 
         viewerEl.onclick = closeViewer;
@@ -1031,7 +967,7 @@
     }
 
     // =========================================================================
-    // 5. HELPER PILL & PROMPT MODAL
+    // 6. PROMPT MODAL & VIEW HELPERS
     // =========================================================================
     let isPromptSelecting = false;
     let isViewerSelecting = false;
@@ -1114,7 +1050,7 @@
     }
 
     // =========================================================================
-    // 6. ANDROID, HERMIT & DESKTOP COMPATIBLE DOWNLOAD ENGINE (BASE64 + ZIP)
+    // 7. ANDROID WEBTOAPP BASE64-PIPELINE DOWNLOADER
     // =========================================================================
     const selectedItems = new Map();
     let selectionModeOn = false;
@@ -1128,7 +1064,6 @@
             .trim();
     }
 
-    // Pure JavaScript ZIP Generator (Store mode)
     const crcTable = new Uint32Array(256);
     for (let i = 0; i < 256; i++) {
         let c = i;
@@ -1217,61 +1152,7 @@
         return new Blob([...localHeaders, ...centralHeaders, eocd], { type: 'application/zip' });
     }
 
-    // Universal download dispatcher converting Blobs to Base64 data URLs for Android/Hermit
-    async function triggerUniversalDownload(blobOrUrl, filename) {
-        let blob = null;
-
-        if (blobOrUrl instanceof Blob) {
-            blob = blobOrUrl;
-        } else if (typeof blobOrUrl === 'string') {
-            if (blobOrUrl.startsWith('data:')) {
-                dispatchAnchorDownload(blobOrUrl, filename);
-                return;
-            }
-            const raw = await fetchRawImageBlob(blobOrUrl);
-            if (raw && raw.blob) {
-                blob = raw.blob;
-            }
-        }
-
-        if (blob) {
-            const dataUrl = await new Promise((resolve) => {
-                const reader = new FileReader();
-                reader.onloadend = () => resolve(reader.result);
-                reader.readAsDataURL(blob);
-            });
-            dispatchAnchorDownload(dataUrl, filename);
-        } else if (typeof blobOrUrl === 'string') {
-            dispatchAnchorDownload(blobOrUrl, filename);
-        }
-    }
-
-    function dispatchAnchorDownload(href, filename) {
-        const bridge = window.DownloadBridge || window.NativeBridge || window.Android || window.android;
-        if (bridge) {
-            if (typeof bridge.downloadBase64 === 'function' && href.startsWith('data:')) {
-                bridge.downloadBase64(href, filename);
-                return;
-            }
-            if (typeof bridge.saveFile === 'function') {
-                bridge.saveFile(href, filename);
-                return;
-            }
-            if (typeof bridge.downloadBlob === 'function') {
-                bridge.downloadBlob(href, filename);
-                return;
-            }
-        }
-
-        const a = document.createElement('a');
-        a.href = href;
-        a.setAttribute('download', filename);
-        a.style.display = 'none';
-        document.body.appendChild(a);
-        a.click();
-        setTimeout(() => a.remove(), 2500);
-    }
-
+    // Resilient image fetcher trying .jpg, .png, and Canvas fallbacks
     async function fetchRawImageBlob(url, fallbackThumb) {
         const candidates = [];
         if (url) {
@@ -1289,6 +1170,7 @@
         }
 
         for (const candidateUrl of candidates) {
+            // A. Try direct fetch
             try {
                 const res = await fetch(candidateUrl);
                 if (res && res.ok) {
@@ -1300,6 +1182,7 @@
                 }
             } catch (_) {}
 
+            // B. Try Canvas extraction (bypasses fetch CORS if crossOrigin is accepted)
             try {
                 const blob = await new Promise((resolve) => {
                     const img = new Image();
@@ -1332,7 +1215,9 @@
         try {
             let imgSource;
             if (window.createImageBitmap) {
-                try { imgSource = await createImageBitmap(blob); } catch (e) {}
+                try {
+                    imgSource = await createImageBitmap(blob);
+                } catch (_) {}
             }
             if (!imgSource) {
                 imgSource = await new Promise((resolve, reject) => {
@@ -1359,7 +1244,7 @@
             });
 
             return jpegBlob || blob;
-        } catch (err) {
+        } catch (_) {
             return blob;
         }
     }
@@ -1370,10 +1255,68 @@
 
         if (format === 'jpeg') {
             const jpegBlob = await convertBlobToJpeg(raw.blob, 0.90);
-            return { blob: jpegBlob, ext: 'jpg' };
+            return { blob: jpegBlob, ext: 'jpeg' };
         } else {
             return { blob: raw.blob, ext: raw.ext || 'png' };
         }
+    }
+
+    // Converts any Blob or image URL into a Base64 Data URL that WebToApp can write to disk
+    async function triggerUniversalDownload(blobOrUrl, filename) {
+        let blob = null;
+
+        if (blobOrUrl instanceof Blob) {
+            blob = blobOrUrl;
+        } else if (typeof blobOrUrl === 'string') {
+            if (blobOrUrl.startsWith('data:')) {
+                dispatchAnchorDownload(blobOrUrl, filename);
+                return;
+            }
+            // Fetch remote HTTPS image into JS memory first
+            const raw = await fetchRawImageBlob(blobOrUrl);
+            if (raw && raw.blob) {
+                blob = raw.blob;
+            }
+        }
+
+        if (blob) {
+            // Convert to Base64 data URL (identical to how the ZIP is generated)
+            const dataUrl = await new Promise((resolve) => {
+                const reader = new FileReader();
+                reader.onloadend = () => resolve(reader.result);
+                reader.readAsDataURL(blob);
+            });
+
+            dispatchAnchorDownload(dataUrl, filename);
+        } else if (typeof blobOrUrl === 'string') {
+            dispatchAnchorDownload(blobOrUrl, filename);
+        }
+    }
+
+    function dispatchAnchorDownload(href, filename) {
+        const bridge = window.DownloadBridge || window.NativeBridge || window.Android || window.android;
+        if (bridge) {
+            if (typeof bridge.downloadBase64 === 'function' && href.startsWith('data:')) {
+                bridge.downloadBase64(href, filename);
+                return;
+            }
+            if (typeof bridge.saveFile === 'function') {
+                bridge.saveFile(href, filename);
+                return;
+            }
+            if (typeof bridge.downloadBlob === 'function') {
+                bridge.downloadBlob(href, filename);
+                return;
+            }
+        }
+
+        const a = document.createElement('a');
+        a.href = href;
+        a.setAttribute('download', filename);
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => a.remove(), 2500);
     }
 
     function toggleSelectionMode(forceState) {
@@ -1443,7 +1386,7 @@
     }
 
     function showBatchDownloadModal() {
-        let currentFormat = localStorage.getItem('flim_dl_format') || 'jpeg';
+        let currentFormat = Store.get('flim_dl_format', 'jpeg');
 
         const modal = document.createElement('div');
         modal.id = 'flim-links-modal';
@@ -1532,6 +1475,7 @@
             singleDlBtn.textContent = '⬇ Save';
             singleDlBtn.style.cssText = 'background:#27272a; color:#fff; border:1px solid #3f3f46; border-radius:4px; padding:3px 8px; font-size:10px; font-weight:600; cursor:pointer;';
 
+            // 1. Individual Save Button (Uses the working Base64 pipeline)
             singleDlBtn.onclick = async () => {
                 singleDlBtn.textContent = '...';
                 singleDlBtn.disabled = true;
@@ -1544,6 +1488,7 @@
                     singleDlBtn.textContent = `✓ ${res.ext.toUpperCase()}`;
                     showToast(`✓ Saved: ${uniqueName}.${res.ext}`);
                 } else {
+                    // Fallback using direct target URL through Base64 converter
                     const ext = targetUrl.toLowerCase().includes('.png') ? 'png' : 'jpg';
                     await triggerUniversalDownload(targetUrl, `${uniqueName}.${ext}`);
                     singleDlBtn.textContent = '✓ Saved';
@@ -1580,8 +1525,7 @@
         zipBtn.style.cssText = 'background:#ff4500; color:#fff; padding:7px 14px; border-radius:6px; border:none; font-weight:600; cursor:pointer; font-size:12px;';
 
         const downloadSeqBtn = document.createElement('button');
-        downloadSeqBtn.title = 'Downloads individual files directly to storage';
-        downloadSeqBtn.style.cssText = 'background:#27272a; color:#eee; border:1px solid #3f3f46; padding:7px 12px; border-radius:6px; font-weight:600; cursor:pointer; font-size:12px;';
+        downloadSeqBtn.style.cssText = 'background:#16a34a; color:#fff; padding:7px 14px; border-radius:6px; border:none; font-weight:600; cursor:pointer; font-size:12px;';
 
         function updateFormatUI() {
             if (currentFormat === 'jpeg') {
@@ -1590,80 +1534,32 @@
                 pngToggleBtn.style.background = '#27272a';
                 pngToggleBtn.style.color = '#a1a1aa';
                 zipBtn.textContent = links.length === 1 ? 'Download (JPG)' : 'Download ZIP (JPG)';
-                downloadSeqBtn.textContent = 'Download Files (JPG)';
             } else {
                 pngToggleBtn.style.background = '#ff4500';
                 pngToggleBtn.style.color = '#fff';
                 jpgToggleBtn.style.background = '#27272a';
                 jpgToggleBtn.style.color = '#a1a1aa';
                 zipBtn.textContent = links.length === 1 ? 'Download (PNG)' : 'Download ZIP (PNG)';
-                downloadSeqBtn.textContent = 'Download Files (PNG)';
+            }
+            // Reset sequential-download button text only when it is idle
+            if (!downloadSeqBtn.disabled) {
+                downloadSeqBtn.textContent = 'Direct Save All';
             }
         }
 
         jpgToggleBtn.onclick = () => {
             currentFormat = 'jpeg';
-            localStorage.setItem('flim_dl_format', currentFormat);
+            Store.set('flim_dl_format', currentFormat);
             updateFormatUI();
         };
         pngToggleBtn.onclick = () => {
             currentFormat = 'png';
-            localStorage.setItem('flim_dl_format', currentFormat);
+            Store.set('flim_dl_format', currentFormat);
             updateFormatUI();
         };
         updateFormatUI();
 
-        zipBtn.onclick = async () => {
-            zipBtn.disabled = true;
-
-            if (links.length === 1) {
-                zipBtn.textContent = 'Downloading...';
-                const item = links[0];
-                const res = await fetchImageForDownload(item.url, item.thumbUrl, currentFormat);
-                if (res && res.blob) {
-                    await triggerUniversalDownload(res.blob, `${item.baseName}.${res.ext}`);
-                    showToast(`✓ Downloaded image (${res.ext.toUpperCase()})`);
-                } else {
-                    const ext = item.url.toLowerCase().includes('.png') ? 'png' : 'jpg';
-                    await triggerUniversalDownload(item.url, `${item.baseName}.${ext}`);
-                    showToast(`✓ Saved image`);
-                }
-                zipBtn.disabled = false;
-                updateFormatUI();
-                return;
-            }
-
-            const zipFiles = [];
-            let processed = 0;
-
-            for (let i = 0; i < links.length; i++) {
-                const item = links[i];
-                processed++;
-                zipBtn.textContent = `Packaging (${processed}/${links.length})...`;
-                const res = await fetchImageForDownload(item.url, item.thumbUrl, currentFormat);
-                if (res && res.blob) {
-                    const buf = await res.blob.arrayBuffer();
-                    zipFiles.push({
-                        name: `${item.baseName}.${res.ext}`,
-                        data: new Uint8Array(buf)
-                    });
-                }
-            }
-
-            if (zipFiles.length > 0) {
-                zipBtn.textContent = 'Saving ZIP...';
-                const zipBlob = createZipBlob(zipFiles);
-                await triggerUniversalDownload(zipBlob, `flim_export_${Date.now()}.zip`);
-                showToast(`✓ Saved ZIP (${zipFiles.length} images)`);
-            } else {
-                showToast('Downloading images directly to device...');
-                downloadSeqBtn.click();
-            }
-
-            zipBtn.disabled = false;
-            updateFormatUI();
-        };
-
+        // 2. Sequential "Download Files" Button (Uses the working Base64 pipeline)
         downloadSeqBtn.onclick = async () => {
             downloadSeqBtn.disabled = true;
             let successCount = 0;
@@ -1682,7 +1578,8 @@
                     await triggerUniversalDownload(targetUrl, `${item.baseName}.${ext}`);
                     successCount++;
                 }
-                await new Promise(r => setTimeout(r, 700));
+                // Delay to allow Android storage time to write each Base64 file
+                await new Promise(r => setTimeout(r, 800));
             }
 
             showToast(`✓ Downloaded ${successCount}/${links.length} images to device`);
@@ -1693,14 +1590,63 @@
             }, 2000);
         };
 
+        zipBtn.onclick = async () => {
+            zipBtn.disabled = true;
+
+            // Single item shortcut: direct native download
+            if (links.length === 1) {
+                zipBtn.textContent = 'Downloading...';
+                const item = links[0];
+                const targetUrl = item.url || item.thumbUrl;
+                const ext = targetUrl.toLowerCase().includes('.png') ? 'png' : 'jpg';
+                await triggerUniversalDownload(targetUrl, `${item.baseName}.${ext}`);
+                showToast(`✓ Download started (${ext.toUpperCase()})`);
+                zipBtn.disabled = false;
+                updateFormatUI();
+                return;
+            }
+
+            const zipFiles = [];
+            let processed = 0;
+
+            for (let i = 0; i < links.length; i++) {
+                const item = links[i];
+                processed++;
+                zipBtn.textContent = `Packaging (${processed}/${links.length})...`;
+                const res = await fetchRawImageBlob(item.url, item.thumbUrl);
+                if (res && res.blob) {
+                    const buf = await res.blob.arrayBuffer();
+                    zipFiles.push({
+                        name: `${item.baseName}.${res.ext}`,
+                        data: new Uint8Array(buf)
+                    });
+                }
+            }
+
+            // If images were captured into memory, build and download ZIP
+            if (zipFiles.length > 0) {
+                zipBtn.textContent = 'Saving ZIP...';
+                const zipBlob = createZipBlob(zipFiles);
+                await triggerUniversalDownload(zipBlob, `flim_export_${Date.now()}.zip`);
+                showToast(`✓ Saved ZIP (${zipFiles.length} images)`);
+            } else {
+                // If CORS prevented in-memory ZIP, auto-fallback to sequential native download
+                showToast('Downloading images directly to device...');
+                downloadSeqBtn.click();
+            }
+
+            zipBtn.disabled = false;
+            updateFormatUI();
+        };
+
         const closeBtn = document.createElement('button');
         closeBtn.textContent = 'Close';
         closeBtn.style.cssText = 'background:#18181b; color:#a1a1aa; border:1px solid #27272a; padding:7px 14px; border-radius:6px; cursor:pointer; font-size:12px;';
         closeBtn.onclick = () => modal.remove();
 
         actions.appendChild(copyBtn);
-        if (links.length > 1) actions.appendChild(downloadSeqBtn);
         actions.appendChild(zipBtn);
+        actions.appendChild(downloadSeqBtn);
         actions.appendChild(closeBtn);
 
         box.appendChild(titleHeader);
@@ -1710,78 +1656,6 @@
         modal.appendChild(box);
         modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
         document.body.appendChild(modal);
-    }
-
-    // =========================================================================
-    // 7. MOVIE PAGE SEARCH LINKS
-    // =========================================================================
-    const searchSites = [
-        { name: "G",      url: "https://www.google.com/search?q={q}" },
-        { name: "Lboxd",  url: "https://www.google.com/search?btnI=1&q=letterboxd+{q}" },
-        { name: "Wiki",   url: "https://www.google.com/search?btnI=1&q=site:en.wikipedia.org+{q}" },
-        { name: "TMDB",   url: "https://www.themoviedb.org/search?query={q}" },
-        { name: "SIMKL",  url: "https://simkl.com/search/?q={q}" },
-        { name: "IMDb",   url: "https://www.google.com/search?btnI=1&q=imdb+{q}" },
-        { name: "Trlr",   url: "https://www.google.com/search?btnI=1&q=site:youtube.com+{q}+trailer" },
-        { name: "YT",     url: "https://www.youtube.com/results?search_query={q}" },
-        { name: "Reddit", url: "https://www.reddit.com/search/?q={q}" },
-        { name: "Crit",   url: "https://www.criterion.com/search#stq={q_raw}" },
-        { name: "Mubi",   url: "https://mubi.com/en/search/films?query={q_raw}" },
-        { name: "FramS",  url: "https://frameset.app/stills?search={q_plus}" },
-        { name: "ShotD",  url: "https://shotdeck.com/browse/stills#/s/{q_raw}" }
-    ];
-
-    function injectMovieSearchLinks() {
-        const titleEl = document.querySelector('h1[data-testid="media-title"], h1[data-cy="media-title"]');
-        if (!titleEl) return;
-        const card = titleEl.closest('section') || titleEl.closest('div[class*="rounded"]');
-        if (!card) return;
-
-        const title = titleEl.textContent.trim();
-        let year = '';
-        const yearEl = document.querySelector('span[data-testid="year-tag-1"], span[data-cy="year-tag-1"], [data-testid="year"], [data-cy="year"]');
-        if (yearEl) {
-            const ym = yearEl.textContent.match(/\b(19\d{2}|20\d{2})\b/);
-            if (ym) year = ym[1];
-        }
-
-        const currentId = `${title}_${year}`;
-        const existing = document.getElementById('flim-movie-search-container');
-        if (existing) {
-            if (existing.dataset.mediaId === currentId) return;
-            existing.remove();
-        }
-
-        const container = document.createElement('div');
-        container.id = 'flim-movie-search-container';
-        container.dataset.mediaId = currentId;
-
-        const wrapper = document.createElement('div');
-        wrapper.className = 'flim-movie-search-wrapper';
-        wrapper.addEventListener('wheel', (e) => {
-            if (e.deltaY !== 0) {
-                e.preventDefault();
-                wrapper.scrollLeft += e.deltaY;
-            }
-        }, { passive: false });
-
-        const q = encodeURIComponent(`${title} ${year}`.trim());
-        const q_raw = encodeURIComponent(title);
-        const q_plus = title.replace(/\s+/g, '+');
-
-        searchSites.forEach(s => {
-            const a = document.createElement('a');
-            a.className = 'flim-movie-search-link';
-            a.textContent = s.name;
-            a.target = '_blank';
-            a.rel = 'noopener noreferrer';
-            a.href = s.url.replace('{q}', q).replace('{q_raw}', q_raw).replace('{q_plus}', q_plus);
-            wrapper.appendChild(a);
-        });
-
-        container.appendChild(wrapper);
-        card.classList.add('flim-movie-card-adjusted');
-        card.prepend(container);
     }
 
     // =========================================================================
@@ -1814,7 +1688,7 @@
     function makeDraggable(el) {
         let isDragging = false;
         let startX, startY, origLeft, origTop;
-        const STORAGE_KEY = 'flim_toolbar_pos_v8';
+        const STORAGE_KEY = 'flim_toolbar_pos_web2app';
 
         function applyPosition(x, y) {
             const maxX = window.innerWidth - el.offsetWidth - 8;
@@ -1829,18 +1703,16 @@
             return { x: clampedX, y: clampedY };
         }
 
-        try {
-            const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-            if (saved && typeof saved.x === 'number') {
-                applyPosition(saved.x, saved.y);
+        const saved = Store.get(STORAGE_KEY, null);
+        if (saved && typeof saved.x === 'number') {
+            applyPosition(saved.x, saved.y);
+        } else {
+            if (window.innerWidth >= 769) {
+                applyPosition(window.innerWidth - 380, 10);
             } else {
-                if (window.innerWidth >= 769) {
-                    applyPosition(window.innerWidth - 380, 10);
-                } else {
-                    applyPosition(Math.max(8, (window.innerWidth - 320) / 2), window.innerHeight - 56);
-                }
+                applyPosition(Math.max(8, (window.innerWidth - 320) / 2), window.innerHeight - 56);
             }
-        } catch (e) {}
+        }
 
         function onPointerDown(e) {
             if (e.target.closest('button')) return;
@@ -1881,9 +1753,7 @@
 
             if (isDragging) {
                 const rect = el.getBoundingClientRect();
-                try {
-                    localStorage.setItem(STORAGE_KEY, JSON.stringify({ x: rect.left, y: rect.top }));
-                } catch (e) {}
+                Store.set(STORAGE_KEY, { x: rect.left, y: rect.top });
             }
         }
 
@@ -2030,7 +1900,6 @@
         if (isIndividualMediaPage()) {
             document.body.classList.add('flim-individual-page');
             document.querySelectorAll('.flim-compact-badge').forEach(b => b.remove());
-            injectMovieSearchLinks();
             return;
         }
         document.body.classList.remove('flim-individual-page');
@@ -2095,204 +1964,12 @@
     }
 
     // =========================================================================
-    // 10. MOBILE LONG-PRESS CONTEXT MENU & SAFE MEDIA REDIRECT
-    // =========================================================================
-    let activeCtxMenu = null;
-    function closeMobileContextMenu() {
-        if (activeCtxMenu) {
-            activeCtxMenu.remove();
-            activeCtxMenu = null;
-        }
-    }
-
-    document.addEventListener('click', closeMobileContextMenu);
-    window.addEventListener('scroll', closeMobileContextMenu, { passive: true });
-
-    function showFallbackContextMenu(x, y, card, meta) {
-        closeMobileContextMenu();
-
-        const shotLink = card.closest('a[href*="/shot/"]') || card.querySelector('a[href*="/shot/"]');
-        const shotPath = shotLink ? shotLink.getAttribute('href') : '';
-        const shotId = shotPath ? shotPath.split('/').pop().split('?')[0] : (card.dataset.id || meta?.shotId || '');
-
-        const menu = document.createElement('div');
-        menu.id = 'flim-mobile-context-menu';
-
-        const menuWidth = 180;
-        const posX = Math.min(x, window.innerWidth - menuWidth - 10);
-        const posY = Math.min(y, window.innerHeight - 190);
-
-        menu.style.left = `${Math.max(10, posX)}px`;
-        menu.style.top = `${Math.max(10, posY)}px`;
-
-        menu.innerHTML = `
-            <div class="flim-ctx-item" id="fctx-open">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
-                <span>Open</span>
-            </div>
-            <div class="flim-ctx-item" id="fctx-edit">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
-                <span>Edit</span>
-            </div>
-            <div class="flim-ctx-item" id="fctx-similar">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-                <span>Find similar</span>
-            </div>
-            <div class="flim-ctx-item" id="fctx-media">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="2" y="2" width="20" height="20" rx="2.18" ry="2.18"></rect><line x1="7" y1="2" x2="7" y2="22"></line><line x1="17" y1="2" x2="17" y2="22"></line><line x1="2" y1="12" x2="22" y2="12"></line><line x1="2" y1="7" x2="7" y2="7"></line><line x1="2" y1="17" x2="7" y2="17"></line><line x1="17" y1="17" x2="22" y2="17"></line><line x1="17" y1="7" x2="22" y2="7"></line></svg>
-                <span>Go to media page</span>
-            </div>
-        `;
-
-        menu.querySelector('#fctx-open').onclick = () => {
-            if (shotPath) window.location.href = shotPath;
-            else if (shotId) window.location.href = `/shot/${shotId}`;
-            else card.click();
-            closeMobileContextMenu();
-        };
-
-        menu.querySelector('#fctx-edit').onclick = () => {
-            if (shotId) window.location.href = `/shot/${shotId}?edit=true`;
-            else if (shotPath) window.location.href = `${shotPath}?edit=true`;
-            closeMobileContextMenu();
-        };
-
-        menu.querySelector('#fctx-similar').onclick = () => {
-            if (shotId) window.location.href = `/similar/${shotId}`;
-            else if (shotPath) {
-                const sid = shotPath.split('/').pop().split('?')[0];
-                window.location.href = `/similar/${sid}`;
-            }
-            closeMobileContextMenu();
-        };
-
-        menu.querySelector('#fctx-media').onclick = () => {
-            // 1. Direct DOM check for existing movie/media link
-            const mediaLink = card.querySelector('a[href*="/movie/"], a[href*="/series/"], a[href*="/media/"], a[href*="/commercial/"], a[href*="/music-video/"]');
-            if (mediaLink && mediaLink.getAttribute('href')) {
-                window.location.href = mediaLink.getAttribute('href');
-                closeMobileContextMenu();
-                return;
-            }
-
-            // 2. Canonical media page routing via captured mediaId
-            const mediaId = meta?.mediaId;
-            const mediaType = meta?.mediaType || 'movie';
-            if (mediaId) {
-                window.location.href = `/${mediaType}/${mediaId}`;
-                closeMobileContextMenu();
-                return;
-            }
-
-            // 3. Fallback to shot page where film link is always embedded
-            if (shotPath) {
-                window.location.href = shotPath;
-                closeMobileContextMenu();
-                return;
-            } else if (shotId) {
-                window.location.href = `/shot/${shotId}`;
-                closeMobileContextMenu();
-                return;
-            }
-
-            // 4. In-page search trigger (Zero 404s)
-            if (meta?.title) {
-                let searchInput = document.querySelector('input[type="search"], input[placeholder*="Search" i], header input');
-                if (!searchInput) {
-                    const searchBtn = document.querySelector('button:has(svg.lucide-search), header button');
-                    if (searchBtn) {
-                        searchBtn.click();
-                        searchInput = document.querySelector('input[type="search"], input[placeholder*="Search" i], header input');
-                    }
-                }
-                if (searchInput) {
-                    searchInput.focus();
-                    searchInput.value = meta.title;
-                    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
-                    searchInput.dispatchEvent(new Event('change', { bubbles: true }));
-                    searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
-                } else {
-                    window.location.href = `/?q=${encodeURIComponent(meta.title)}`;
-                }
-            }
-            closeMobileContextMenu();
-        };
-
-        document.body.appendChild(menu);
-        activeCtxMenu = menu;
-    }
-
-    // Long-press detection on touch screens
-    let pressTimer = null;
-    let touchStartX = 0;
-    let touchStartY = 0;
-    let longPressed = false;
-
-    document.addEventListener('touchstart', (e) => {
-        if (e.touches.length !== 1) return;
-        const touch = e.touches[0];
-        touchStartX = touch.clientX;
-        touchStartY = touch.clientY;
-        longPressed = false;
-
-        const card = touch.target.closest('div[class*="shot"], div[class*="card"], div[data-testid="shot-card"], a[href*="/shot/"]');
-        if (!card) return;
-
-        clearTimeout(pressTimer);
-        pressTimer = setTimeout(() => {
-            longPressed = true;
-            if (navigator.vibrate) navigator.vibrate(40);
-
-            // Step A: Dispatch desktop contextmenu event
-            const contextEvent = new MouseEvent('contextmenu', {
-                bubbles: true,
-                cancelable: true,
-                view: window,
-                button: 2,
-                buttons: 2,
-                clientX: touch.clientX,
-                clientY: touch.clientY,
-                screenX: touch.screenX,
-                screenY: touch.screenY
-            });
-            touch.target.dispatchEvent(contextEvent);
-
-            // Step B: If Flim unmounted Radix context menu on mobile, spawn fallback menu
-            setTimeout(() => {
-                const nativeMenu = document.querySelector('[role="menu"], [data-radix-menu-content]');
-                if (!nativeMenu) {
-                    const img = card.querySelector('img');
-                    const meta = img ? resolveMetadata(img, card) : null;
-                    showFallbackContextMenu(touch.clientX, touch.clientY, card, meta);
-                }
-            }, 120);
-        }, 400);
-    }, { passive: true });
-
-    document.addEventListener('touchmove', (e) => {
-        if (!pressTimer) return;
-        const touch = e.touches[0];
-        if (Math.hypot(touch.clientX - touchStartX, touch.clientY - touchStartY) > 10) {
-            clearTimeout(pressTimer);
-            pressTimer = null;
-        }
-    }, { passive: true });
-
-    document.addEventListener('touchend', (e) => {
-        clearTimeout(pressTimer);
-        if (longPressed) {
-            e.preventDefault();
-            e.stopPropagation();
-        }
-    }, { passive: false });
-
-    // =========================================================================
-    // 11. UNIFIED DELEGATED CLICK DISPATCHER
+    // 10. UNIFIED DELEGATED CLICK DISPATCHER
     // =========================================================================
     document.addEventListener('click', (e) => {
         if (viewerEl && viewerEl.classList.contains('visible')) return;
 
-        if (e.target.closest('#flim-suite-toolbar, #flim-large-viewer, #flim-prompt-modal, #flim-links-modal, #flim-suite-helper-pill, #flim-suite-toast, #flim-mobile-context-menu, header, nav, [role="dialog"], [role="menu"]')) {
+        if (e.target.closest('#flim-suite-toolbar, #flim-large-viewer, #flim-prompt-modal, #flim-links-modal, #flim-suite-helper-pill, #flim-suite-toast, header, nav, [role="dialog"], [role="menu"]')) {
             return;
         }
 
@@ -2311,7 +1988,7 @@
 
         if (!targetImg || !card) return;
 
-        // MODE 1: Multi-Link Select Mode
+        // MODE 1: MultiDL Selection
         if (selectionModeOn) {
             e.preventDefault();
             e.stopPropagation();
@@ -2320,7 +1997,7 @@
             return;
         }
 
-        // MODE 2: Prompt Extractor Mode
+        // MODE 2: Prompt Extractor
         if (isPromptSelecting) {
             e.preventDefault();
             e.stopPropagation();
@@ -2358,7 +2035,7 @@
             return;
         }
 
-        // MODE 3: Viewer (HD Overlay) Mode
+        // MODE 3: HD Viewer
         if (isViewerSelecting) {
             e.preventDefault();
             e.stopPropagation();
@@ -2370,7 +2047,7 @@
             return;
         }
 
-        // Desktop Shortcut: Ctrl / Cmd + Click directly opens HD Viewer
+        // Desktop Shortcut: Ctrl / Cmd + Click
         if ((e.ctrlKey || e.metaKey) && e.button === 0) {
             e.preventDefault();
             e.stopPropagation();
@@ -2383,7 +2060,6 @@
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
             closeViewer();
-            closeMobileContextMenu();
             if (isPromptSelecting) togglePromptMode(false);
             if (isViewerSelecting) toggleViewerMode(false);
             if (promptModal) promptModal.classList.remove('is-visible');
@@ -2396,7 +2072,7 @@
     });
 
     // =========================================================================
-    // 12. LIFECYCLE & FRAME-SCHEDULED SCANNER
+    // 11. LIFECYCLE & FRAME-SCHEDULED SCANNER
     // =========================================================================
     let isScanQueued = false;
     function triggerScan() {
@@ -2437,4 +2113,266 @@
 
     setTimeout(triggerScan, 400);
     setTimeout(triggerScan, 1800);
+
+    // =========================================================================
+    // 12. MOBILE VIEW ENHANCER: 2-COL GRID & DESKTOP CONTEXT MENU LONG-PRESS
+    // =========================================================================
+
+    // 1. Force mobile layout to a readable 2-column grid and auto-scale badges
+    addStyle(`
+        /* Suppress default Android/iOS long-press callouts so custom menu fires */
+        div[class*="shot"], div[class*="card"], div[data-testid="shot-card"], a[href*="/shot/"] img {
+            -webkit-touch-callout: none !important;
+            -webkit-user-select: none !important;
+            user-select: none !important;
+        }
+
+        /* Responsive 2-column grid override for mobile screens */
+        @media (max-width: 640px), (max-device-width: 640px) {
+            div[data-testid="masonry-images-container"],
+            div[data-cy="masonry-images-container"] {
+                grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+                column-count: 2 !important;
+                gap: 6px !important;
+            }
+
+            /* Proportional badges on small cards */
+            .flim-compact-badge {
+                font-size: 8px !important;
+                padding: 1px 4px !important;
+                max-width: 90% !important;
+                bottom: 3px !important;
+            }
+        }
+
+        /* Standalone Fallback Context Menu (Exact Flim Desktop Style) */
+        #flim-mobile-context-menu {
+            position: fixed;
+            z-index: 10000000;
+            background: #18181b;
+            border: 1px solid #27272a;
+            border-radius: 8px;
+            box-shadow: 0 16px 36px rgba(0, 0, 0, 0.95);
+            padding: 4px;
+            display: flex;
+            flex-direction: column;
+            width: 175px;
+            color: #f4f4f5;
+            font-size: 13px;
+            user-select: none;
+            backdrop-filter: blur(8px);
+        }
+
+        .flim-ctx-item {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 10px;
+            border-radius: 5px;
+            cursor: pointer;
+            text-decoration: none;
+            color: #d1d5db;
+        }
+
+        .flim-ctx-item:active, .flim-ctx-item:hover {
+            background-color: #27272a;
+            color: #ffffff;
+        }
+
+        .flim-ctx-item svg {
+            width: 15px;
+            height: 15px;
+            stroke-width: 2;
+            flex-shrink: 0;
+            opacity: 0.85;
+        }
+    `);
+
+    // 2. Fallback Context Menu Builder (in case Flim unmounts desktop menu)
+    let activeCtxMenu = null;
+    function closeMobileContextMenu() {
+        if (activeCtxMenu) {
+            activeCtxMenu.remove();
+            activeCtxMenu = null;
+        }
+    }
+
+    document.addEventListener('click', closeMobileContextMenu);
+    window.addEventListener('scroll', closeMobileContextMenu, { passive: true });
+
+    function showFallbackContextMenu(x, y, card, meta) {
+        closeMobileContextMenu();
+
+        const shotLink = card.closest('a[href*="/shot/"]') || card.querySelector('a[href*="/shot/"]');
+        const shotPath = shotLink ? shotLink.getAttribute('href') : '';
+        const shotId = shotPath ? shotPath.split('/').pop().split('?')[0] : (card.dataset.id || '');
+
+        const menu = document.createElement('div');
+        menu.id = 'flim-mobile-context-menu';
+
+        // Clamp to screen boundaries
+        const menuWidth = 175;
+        const posX = Math.min(x, window.innerWidth - menuWidth - 10);
+        const posY = Math.min(y, window.innerHeight - 180);
+
+        menu.style.left = `${Math.max(10, posX)}px`;
+        menu.style.top = `${Math.max(10, posY)}px`;
+
+        menu.innerHTML = `
+            <div class="flim-ctx-item" id="fctx-open">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
+                <span>Open</span>
+            </div>
+            <div class="flim-ctx-item" id="fctx-edit">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+                <span>Edit</span>
+            </div>
+            <div class="flim-ctx-item" id="fctx-similar">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                <span>Find similar</span>
+            </div>
+            <div class="flim-ctx-item" id="fctx-media">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="2" y="2" width="20" height="20" rx="2.18" ry="2.18"></rect><line x1="7" y1="2" x2="7" y2="22"></line><line x1="17" y1="2" x2="17" y2="22"></line><line x1="2" y1="12" x2="22" y2="12"></line><line x1="2" y1="7" x2="7" y2="7"></line><line x1="2" y1="17" x2="7" y2="17"></line><line x1="17" y1="17" x2="22" y2="17"></line><line x1="17" y1="7" x2="22" y2="7"></line></svg>
+                <span>Go to media page</span>
+            </div>
+        `;
+
+        menu.querySelector('#fctx-open').onclick = () => {
+            if (shotPath) window.location.href = shotPath;
+            else card.click();
+            closeMobileContextMenu();
+        };
+
+        menu.querySelector('#fctx-edit').onclick = () => {
+            if (shotId) window.location.href = `/shot/${shotId}?edit=true`;
+            closeMobileContextMenu();
+        };
+
+        menu.querySelector('#fctx-similar').onclick = () => {
+            if (shotId) window.location.href = `/similar/${shotId}`;
+            closeMobileContextMenu();
+        };
+
+        menu.querySelector('#fctx-media').onclick = () => {
+            // 1. Direct DOM check for existing movie/media links on the card
+            const mediaLink = card.querySelector('a[href*="/movie/"], a[href*="/series/"], a[href*="/media/"], a[href*="/commercial/"], a[href*="/music-video/"]');
+            if (mediaLink && mediaLink.getAttribute('href')) {
+                window.location.href = mediaLink.getAttribute('href');
+                closeMobileContextMenu();
+                return;
+            }
+
+            // 2. Canonical media page routing via captured mediaId
+            const mediaId = meta?.mediaId;
+            const mediaType = meta?.mediaType || 'movie';
+            if (mediaId) {
+                window.location.href = `/${mediaType}/${mediaId}`;
+                closeMobileContextMenu();
+                return;
+            }
+
+            // 3. Fallback to shot page where the media link is embedded
+            if (shotPath) {
+                window.location.href = shotPath;
+                closeMobileContextMenu();
+                return;
+            } else if (meta?.shotId) {
+                window.location.href = `/shot/${meta.shotId}`;
+                closeMobileContextMenu();
+                return;
+            }
+
+            // 4. In-page search trigger (zero 404s)
+            if (meta?.title) {
+                let searchInput = document.querySelector('input[type="search"], input[placeholder*="Search" i], header input');
+                if (!searchInput) {
+                    const searchBtn = document.querySelector('button:has(svg.lucide-search), header button');
+                    if (searchBtn) {
+                        searchBtn.click();
+                        searchInput = document.querySelector('input[type="search"], input[placeholder*="Search" i], header input');
+                    }
+                }
+                if (searchInput) {
+                    searchInput.focus();
+                    searchInput.value = meta.title;
+                    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+                    searchInput.dispatchEvent(new Event('change', { bubbles: true }));
+                    searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+                } else {
+                    // Safe root query parameter (never /search)
+                    window.location.href = `/?q=${encodeURIComponent(meta.title)}`;
+                }
+            }
+            closeMobileContextMenu();
+        };
+
+        document.body.appendChild(menu);
+        activeCtxMenu = menu;
+    }
+
+    // 3. Mobile Long-Press Simulator (Converts Mobile Touch -> Desktop ContextMenu)
+    let pressTimer = null;
+    let touchStartX = 0;
+    let touchStartY = 0;
+    let longPressed = false;
+
+    document.addEventListener('touchstart', (e) => {
+        if (e.touches.length !== 1) return;
+        const touch = e.touches[0];
+        touchStartX = touch.clientX;
+        touchStartY = touch.clientY;
+        longPressed = false;
+
+        const card = touch.target.closest('div[class*="shot"], div[class*="card"], div[data-testid="shot-card"], a[href*="/shot/"]');
+        if (!card) return;
+
+        clearTimeout(pressTimer);
+        pressTimer = setTimeout(() => {
+            longPressed = true;
+            if (navigator.vibrate) navigator.vibrate(40);
+
+            // Step A: Dispatch native desktop ContextMenu event
+            const contextEvent = new MouseEvent('contextmenu', {
+                bubbles: true,
+                cancelable: true,
+                view: window,
+                button: 2,
+                buttons: 2,
+                clientX: touch.clientX,
+                clientY: touch.clientY,
+                screenX: touch.screenX,
+                screenY: touch.screenY
+            });
+
+            touch.target.dispatchEvent(contextEvent);
+
+            // Step B: Fallback check — if Flim didn't mount its Radix menu within 120ms, display the fallback menu
+            setTimeout(() => {
+                const nativeMenu = document.querySelector('[role="menu"], [data-radix-menu-content]');
+                if (!nativeMenu) {
+                    const img = card.querySelector('img');
+                    const meta = img ? resolveMetadata(img, card) : null;
+                    showFallbackContextMenu(touch.clientX, touch.clientY, card, meta);
+                }
+            }, 120);
+        }, 400); // 400ms hold threshold
+    }, { passive: true });
+
+    document.addEventListener('touchmove', (e) => {
+        if (!pressTimer) return;
+        const touch = e.touches[0];
+        if (Math.hypot(touch.clientX - touchStartX, touch.clientY - touchStartY) > 10) {
+            clearTimeout(pressTimer);
+            pressTimer = null;
+        }
+    }, { passive: true });
+
+    document.addEventListener('touchend', (e) => {
+        clearTimeout(pressTimer);
+        if (longPressed) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+    }, { passive: false });
+
 })();
