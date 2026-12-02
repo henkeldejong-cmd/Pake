@@ -1,0 +1,44 @@
+name: Build My Custom Flim App
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "flim-plugins/**"
+      - ".github/workflows/build-flim.yml"
+  workflow_dispatch:
+
+jobs:
+  build-flim-windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+
+      - name: Check combined JS syntax
+        shell: bash
+        run: |
+          cat flim-plugins/flim-shim.js flim-plugins/flim-ai.js > combined-check.js
+          node --check combined-check.js
+          rm combined-check.js
+
+      - name: Setup Pake environment
+        uses: ./.github/actions/setup-env
+        with:
+          mode: build
+
+      - name: Build Pake CLI
+        run: pnpm run cli:build
+
+      - name: Build Custom Flim MSI
+        run: node dist/cli.js https://app.flim.ai --name "Flim" --identifier com.pake.flim.custom --width 1280 --height 760 --maximize --new-window --no-restore-last-url --user-agent "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0" --inject ./flim-plugins/flim-shim.js --inject ./flim-plugins/flim-ai.js
+
+      - name: Upload Flim MSI
+        uses: actions/upload-artifact@v4
+        with:
+          name: custom-flim-msi
+          path: "*.msi"
+          if-no-files-found: error
